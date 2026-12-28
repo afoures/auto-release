@@ -2,6 +2,32 @@
 
 This is the changelog for `auto-release`.
 
+## 0.9.2
+
+### Bug Fixes
+
+- Preserve file modes and symlinks on GitHub release branches
+
+  Every file on the release branch used to be rewritten as a regular, non-executable file, so
+  merging a release PR dropped executable bits and broke symlinks. Only the files changed by the
+  release are now sent, and updated or moved files keep their executable bit.
+
+  Very large repositories are handled too: GitHub truncates their full file listing, which could
+  leave consumed change files on the release branch. Only the directories touched by the release
+  are now listed.
+
+- Fix the import path of `github` and `gitlab` in the docs
+
+  The README, the configuration docs and the missing `git` platform error pointed to
+  `@afoures/auto-release/providers`, which does not exist. They now use
+  `@afoures/auto-release/platforms`.
+
+- Fix `--content` examples that failed when the change starts with a bullet
+
+  The docs and the generated skill now use `--content=<text>`, since a detached value starting with
+  `-` is rejected. Re-run `auto-release generate-skill <skills-dir>` to refresh an existing skill.
+  Invalid arguments now print a short error instead of a stack trace.
+
 ## 0.9.1
 
 ### Bug Fixes
