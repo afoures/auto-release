@@ -49,6 +49,12 @@ describe("generate_skill_source", () => {
     expect(source).toContain("--project web-app --type patch");
   });
 
+  it("attaches the content value with `=` so bullets are not rejected", () => {
+    const source = generate_skill_source(make_config());
+    expect(source).toContain("--content=$'");
+    expect(source).not.toContain("--content $'");
+  });
+
   it("embeds the change-file directory", () => {
     const source = generate_skill_source(make_config());
     expect(source).toContain(".changes/<project>/");

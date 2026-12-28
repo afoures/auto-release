@@ -43,11 +43,12 @@ non-interactive command (no editor, no prompts):
 
 ```bash
 auto-release record-change --project myapp --type feature --slug sso-authentication \
-  --content $'- Add SSO login\n\n  Users can now sign in with their company identity provider.'
+  --content=$'- Add SSO login\n\n  Users can now sign in with their company identity provider.'
 ```
 
 `--content` is written verbatim and copied into the changelog as-is, so include a leading
-`- ` if you want a bullet. Agents should pass an explicit `--slug` so the filename is
+`- ` if you want a bullet. Keep the `=`: `--content '- ...'` is rejected because the value starts
+with a dash. Agents should pass an explicit `--slug` so the filename is
 deterministic rather than derived from the first line. See
 [`record-change`](./commands.md#record-change) for all options.
 

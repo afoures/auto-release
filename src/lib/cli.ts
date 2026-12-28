@@ -214,6 +214,36 @@ Run '${name} <command> --help' for command-specific help.
   console.log(generate_help(command.name, command.description, command.schema));
 }
 
+type CommandSchema = Record<string, CustomOption<any>>;
+
+/**
+ * Parse raw arguments against a command's schema. Invalid input (unknown option, missing or
+ * ambiguous value) is returned as an error so the CLI can report it without a stack trace.
+ */
+function parse_command_args(
+  schema: CommandSchema,
+  args: string[],
+):
+  | { values: ParsedCommandArgs<CommandSchema> & { help?: boolean }; positionals: string[] }
+  | Error {
+  try {
+    return parseArgs({
+      args,
+      options: {
+        ...schema,
+        config: { type: "string" as const },
+        help: { type: "boolean" as const },
+      },
+      allowPositionals: true,
+    }) as {
+      values: ParsedCommandArgs<CommandSchema> & { help?: boolean };
+      positionals: string[];
+    };
+  } catch (error) {
+    return error instanceof Error ? error : new Error(String(error));
+  }
+}
+
 /**
  * Create a CLI handler function
  */
@@ -240,18 +270,14 @@ export function create_cli(options: CreateCliOptions) {
     }
 
     // Parse arguments using command's schema
-    const { values, positionals } = parseArgs({
-      args: args.slice(1),
-      options: {
-        ...command.schema,
-        config: { type: "string" as const },
-        help: { type: "boolean" as const },
-      },
-      allowPositionals: true,
-    }) as {
-      values: ParsedCommandArgs<typeof command.schema> & { help?: boolean };
-      positionals: string[];
-    };
+    const parsed = parse_command_args(command.schema, args.slice(1));
+    if (parsed instanceof Error) {
+      log.error(parsed.message);
+      cancel("Command failed");
+      process.exit(1);
+    }
+
+    const { values, positionals } = parsed;
 
     if (values.help) {
       show_help(name, description, commands, command);

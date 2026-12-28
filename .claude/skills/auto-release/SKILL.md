@@ -21,8 +21,11 @@ If the CLI rejects a project or type listed above, this file is stale - re-run
 
 ```bash
 auto-release record-change --project auto-release --type patch --slug <kebab-slug> \
-  --content $'Short summary of the change.'
+  --content=$'Short summary of the change.'
 ```
+
+Keep the `=` in `--content=`: without it, content starting with `-` (such as a bullet) is
+rejected.
 
 Always pass an explicit `--slug` so the filename is deterministic. Change files land in
 `.changes/<project>/`.
