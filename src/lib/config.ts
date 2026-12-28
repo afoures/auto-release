@@ -205,7 +205,7 @@ export async function find_nearest_config(options?: {
 function validate_config(config: AutoReleaseConfig): void {
   if (!config.git) {
     throw new Error(
-      'Auto-release config must have a "git" platform. Use github() or gitlab() from "auto-release/providers"',
+      'Auto-release config must have a "git" platform. Use github() or gitlab() from "@afoures/auto-release/platforms"',
     );
   }
 

@@ -47,7 +47,7 @@ Create `auto-release.config.ts`:
 ```typescript
 import { define_config } from "@afoures/auto-release";
 import { semver } from "@afoures/auto-release/versioning";
-import { github } from "@afoures/auto-release/providers";
+import { github } from "@afoures/auto-release/platforms";
 import { node } from "@afoures/auto-release/components";
 
 export default define_config({

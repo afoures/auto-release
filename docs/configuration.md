@@ -148,7 +148,7 @@ the graduation - feature/fix-only releases after removing the flag stay in `0.x`
 ### GitHub
 
 ```typescript
-import { github } from "@afoures/auto-release/providers"
+import { github } from "@afoures/auto-release/platforms"
 
 git: {
   platform: github({
@@ -164,7 +164,7 @@ git: {
 ### GitLab
 
 ```typescript
-import { gitlab } from "@afoures/auto-release/providers"
+import { gitlab } from "@afoures/auto-release/platforms"
 
 git: {
   platform: gitlab({

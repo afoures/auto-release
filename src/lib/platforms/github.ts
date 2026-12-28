@@ -16,6 +16,14 @@ interface GitHubFile {
 }
 
 /**
+ * Mode for a file written with regular content: keeps the executable bit, but
+ * never the symlink mode, which would turn the content into a link target
+ */
+function to_file_mode(base_mode: GitHubFile["mode"] | undefined): GitHubFile["mode"] {
+  return base_mode === "100755" ? "100755" : "100644";
+}
+
+/**
  * GitHub provider implementation using REST API
  */
 export function github(options: GitHubOptions): GitPlatformClient {
@@ -46,6 +54,56 @@ export function github(options: GitHubOptions): GitPlatformClient {
     return await response.json();
   }
 
+  /**
+   * Get the modes of the given files in a tree. Missing files are left out.
+   *
+   * Lists only the directories leading to those files: GitHub truncates recursive
+   * listings of large repositories, which would make existing files look missing.
+   */
+  async function get_file_modes(
+    root_sha: string,
+    paths: string[],
+  ): Promise<Map<string, GitHubFile["mode"]>> {
+    const directories = new Map<string, Map<string, GitHubFile>>();
+
+    async function list_directory(sha: string): Promise<Map<string, GitHubFile>> {
+      const cached = directories.get(sha);
+      if (cached) return cached;
+
+      const listing = await api_request(`/git/trees/${sha}`);
+      if (listing.truncated) {
+        throw new Error(`GitHub returned a truncated listing for tree ${sha} of ${owner}/${repo}`);
+      }
+      const entries = new Map<string, GitHubFile>(
+        listing.tree.map((entry: GitHubFile) => [entry.path, entry]),
+      );
+      directories.set(sha, entries);
+      return entries;
+    }
+
+    const modes = new Map<string, GitHubFile["mode"]>();
+
+    for (const path of new Set(paths)) {
+      const segments = path.split("/");
+      const file_name = segments.pop()!;
+
+      let directory_sha: string | null | undefined = root_sha;
+      for (const segment of segments) {
+        const entry: GitHubFile | undefined = (await list_directory(directory_sha)).get(segment);
+        directory_sha = entry?.type === "tree" ? entry.sha : null;
+        if (!directory_sha) break;
+      }
+      if (!directory_sha) continue;
+
+      const file = (await list_directory(directory_sha)).get(file_name);
+      if (file?.type === "blob") {
+        modes.set(path, file.mode);
+      }
+    }
+
+    return modes;
+  }
+
   return {
     async create_or_update_branch(args: {
       branch_name: string;
@@ -62,8 +120,13 @@ export function github(options: GitHubOptions): GitPlatformClient {
       const base_commit = await api_request(`/git/commits/${base_sha}`);
       const base_tree_sha = base_commit.tree.sha;
 
-      // Get all files from base tree (needed for deletions)
-      const base_tree = await api_request(`/git/trees/${base_tree_sha}?recursive=1`);
+      // Get modes of the existing files we touch, so changed files keep theirs
+      const base_modes = await get_file_modes(
+        base_tree_sha,
+        file_operations.flatMap((op) =>
+          op.type === "move" ? [op.file_path, op.previous_path] : [op.file_path],
+        ),
+      );
 
       // Track files to delete
       const files_to_delete = new Set(
@@ -71,44 +134,35 @@ export function github(options: GitHubOptions): GitPlatformClient {
       );
 
       // Track files to modify/add (including moves)
-      const files_to_modify = new Map<string, string>();
+      const files_to_modify = new Map<string, { content: string; mode: GitHubFile["mode"] }>();
 
       for (const op of file_operations) {
         if (op.type === "create" || op.type === "update") {
-          files_to_modify.set(op.file_path, op.content);
+          files_to_modify.set(op.file_path, {
+            content: op.content,
+            mode: to_file_mode(base_modes.get(op.file_path)),
+          });
         } else if (op.type === "move") {
-          files_to_modify.set(op.file_path, op.content || "");
+          files_to_modify.set(op.file_path, {
+            content: op.content || "",
+            mode: to_file_mode(base_modes.get(op.previous_path)),
+          });
           // Also delete the old path
           files_to_delete.add(op.previous_path);
         }
       }
 
-      // Build tree entries: include all existing files except deleted ones, plus new/modified files
+      // Only list changed files: everything else is inherited from `base_tree`
       const tree_entries: GitHubFile[] = [];
 
-      // Include existing files (except deleted ones)
-      for (const entry of base_tree.tree || []) {
-        if (entry.type !== "blob") {
-          continue;
-        }
-        if (files_to_delete.has(entry.path)) {
-          tree_entries.push({
-            path: entry.path,
-            mode: "100644",
-            type: "blob",
-            sha: null,
-          });
-        } else if (!files_to_modify.has(entry.path)) {
-          tree_entries.push({
-            path: entry.path,
-            mode: "100644",
-            type: "blob",
-            sha: entry.sha,
-          });
+      for (const path of files_to_delete) {
+        // GitHub rejects the deletion of a path that is not in the base tree
+        if (base_modes.has(path) && !files_to_modify.has(path)) {
+          tree_entries.push({ path, mode: "100644", type: "blob", sha: null });
         }
       }
 
-      for (const [path, content] of files_to_modify) {
+      for (const [path, { content, mode }] of files_to_modify) {
         // Create blob
         const blob = await api_request("/git/blobs", {
           method: "POST",
@@ -117,29 +171,28 @@ export function github(options: GitHubOptions): GitPlatformClient {
             encoding: "utf-8",
           }),
         });
-        tree_entries.push({
-          path,
-          mode: "100644",
-          type: "blob",
-          sha: blob.sha,
-        });
+        tree_entries.push({ path, mode, type: "blob", sha: blob.sha });
       }
 
-      // Create tree
-      const tree = await api_request("/git/trees", {
-        method: "POST",
-        body: JSON.stringify({
-          base_tree: base_tree_sha,
-          tree: tree_entries,
-        }),
-      });
+      // Create tree, or reuse the base one when nothing changed
+      let tree_sha = base_tree_sha;
+      if (tree_entries.length > 0) {
+        const tree = await api_request("/git/trees", {
+          method: "POST",
+          body: JSON.stringify({
+            base_tree: base_tree_sha,
+            tree: tree_entries,
+          }),
+        });
+        tree_sha = tree.sha;
+      }
 
       // Create commit
       const commit = await api_request("/git/commits", {
         method: "POST",
         body: JSON.stringify({
           message: commit_message,
-          tree: tree.sha,
+          tree: tree_sha,
           parents: [base_sha],
         }),
       });
